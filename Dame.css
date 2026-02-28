@@ -1,0 +1,79 @@
+using UnityEngine;
+
+public class RealNoRecoil : MonoBehaviour
+{
+    [SerializeField] bool active = true;
+
+    [Header("Recoil Control")]
+    [SerializeField] float verticalCompensation = 1.8f;     // Bù lên bao nhiêu độ mỗi giây bắn
+    [SerializeField] float horizontalDrift = 0.3f;          // Drift ngang nhẹ (thường nhỏ hơn vertical)
+    [SerializeField] float recoverySpeed = 4.5f;            // Tốc độ trở về tâm khi ngừng bắn
+    [SerializeField] float maxVerticalOffset = 12f;         // Giới hạn tối đa bù để tránh over-compensate
+    [SerializeField] AnimationCurve recoilCurve;            // Curve để recoil tăng dần theo burst
+
+    [Header("Settings")]
+    [SerializeField] string fireButton = "Fire1";           // Thường là Left Mouse
+    [SerializeField] float updateRate = 0.008f;             // ~120 FPS
+
+    private float currentVertical = 0f;
+    private float currentHorizontal = 0f;
+    private float lastFireTime = 0f;
+    private Transform camT;
+
+    void Awake()
+    {
+        camT = Camera.main.transform;
+        if (!camT) { active = false; return; }
+
+        Application.targetFrameRate = 120;
+        QualitySettings.vSyncCount = 0;
+
+        // Curve mặc định nếu chưa set (tăng dần recoil)
+        if (recoilCurve == null || recoilCurve.length == 0)
+        {
+            recoilCurve = AnimationCurve.Linear(0f, 0.8f, 1f, 1.4f);
+        }
+    }
+
+    void LateUpdate()
+    {
+        if (!active) return;
+
+        bool isFiring = Input.GetButton(fireButton);
+
+        if (isFiring)
+        {
+            float timeSinceLast = Time.time - lastFireTime;
+            float fireRateFactor = Mathf.Clamp01(timeSinceLast / updateRate);
+
+            // Tăng recoil theo curve (burst dài thì recoil mạnh hơn)
+            float curveValue = recoilCurve.Evaluate(Mathf.Clamp01((Time.time - lastFireTime) * 5f));
+
+            // Bù recoil
+            float vertAdd = verticalCompensation * curveValue * Time.deltaTime * 60f;
+            float horizAdd = Random.Range(-horizontalDrift, horizontalDrift) * curveValue * Time.deltaTime * 60f;
+
+            currentVertical += vertAdd;
+            currentHorizontal += horizAdd;
+
+            currentVertical = Mathf.Clamp(currentVertical, -maxVerticalOffset, maxVerticalOffset);
+
+            camT.localRotation *= Quaternion.Euler(-vertAdd, horizAdd, 0f);
+            lastFireTime = Time.time;
+        }
+        else
+        {
+            // Recovery khi ngừng bắn
+            if (Mathf.Abs(currentVertical) > 0.01f || Mathf.Abs(currentHorizontal) > 0.01f)
+            {
+                float recover = recoverySpeed * Time.deltaTime * 60f;
+
+                currentVertical = Mathf.MoveTowards(currentVertical, 0f, recover);
+                currentHorizontal = Mathf.MoveTowards(currentHorizontal, 0f, recover);
+
+                camT.localRotation *= Quaternion.Euler(recover * Mathf.Sign(currentVertical), 
+                                                      recover * Mathf.Sign(currentHorizontal), 0f);
+            }
+        }
+    }
+}
